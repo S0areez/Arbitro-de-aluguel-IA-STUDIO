@@ -33,11 +33,17 @@ serve(async (req) => {
       return json({ success: false, error: "Sessão do usuário ausente." }, 401);
     }
 
+    const token = authorization.slice("Bearer ".length).trim();
+    if (!token) return json({ success: false, error: "Sessão do usuário ausente." }, 401);
+
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authorization } },
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data: { user }, error: userError } = await userClient.auth.getUser();
+    // getUser() sem argumento usa a sessão armazenada, que não existe com
+    // persistSession: false — por isso um JWT válido era rejeitado com 401.
+    // Passar o token do header valida a sessão do chamador.
+    const { data: { user }, error: userError } = await userClient.auth.getUser(token);
     if (userError || !user) return json({ success: false, error: "Sessão inválida ou expirada." }, 401);
 
     const body = await req.json().catch(() => null);
