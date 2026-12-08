@@ -84,7 +84,9 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
             contractor_name = match.contractorName,
             referee_id = null,
             location = match.location,
-            address = "",
+            address = match.address,
+            latitude = match.latitude,
+            longitude = match.longitude,
             modality = match.modality,
             price = match.price,
             status = "awaiting_payment",
@@ -177,7 +179,10 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
                     refereeName = referee?.full_name ?: if (sm.referee_id.isNullOrBlank()) "Aguardando Árbitro" else "Árbitro",
                     date = dateStr,
                     time = timeStr,
-                    location = sm.location ?: sm.address ?: "",
+                    location = sm.location ?: "",
+                    address = sm.address ?: "",
+                    latitude = sm.latitude,
+                    longitude = sm.longitude,
                     modality = sm.modality ?: "society",
                     price = sm.price ?: 0.0,
                     status = sm.status ?: "aberta",
@@ -296,7 +301,9 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
         modality: String,
         price: Double,
         durationHours: Double = 1.0,
-        level: String = "Amador"
+        level: String = "Amador",
+        latitude: Double? = null,
+        longitude: Double? = null
     ): Result<MatchEntity> {
         if (organizerId.isBlank() || !price.isFinite() || price < 1.0) {
             return Result.failure(IllegalArgumentException("Contratante ou valor da partida inválido."))
@@ -309,7 +316,10 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
             refereeName = "Aguardando Árbitro",
             date = date,
             time = time,
-            location = if (address.isBlank()) location else "$location ($address)",
+            location = location,
+            address = address,
+            latitude = latitude,
+            longitude = longitude,
             modality = modality,
             price = price,
             status = "awaiting_payment",

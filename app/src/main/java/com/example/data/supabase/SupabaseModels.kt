@@ -28,6 +28,8 @@ data class SupabaseMatch(
     val referee_id: String? = null,
     val location: String? = null,
     val address: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val modality: String? = "",
     val price: Double? = 0.0,
     val status: String? = "unknown",

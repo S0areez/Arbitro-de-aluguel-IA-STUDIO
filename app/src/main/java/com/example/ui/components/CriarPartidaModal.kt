@@ -28,12 +28,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.maps.AddressSuggestion
+import com.example.data.maps.FreeAddressSearch
 import com.example.ui.ApitoViewModel
 import com.example.ui.theme.*
 import com.example.util.DynamicPricingCalculator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,6 +51,25 @@ fun CriarPartidaModal(
 
     var locationName by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
+    // Endereço gratuito (OpenStreetMap/Nominatim, sem chave e sem Google):
+    // a sugestão escolhida grava as coordenadas; sem escolha, o texto vai
+    // como endereço e latitude/longitude ficam nulas.
+    var addressSuggestions by remember { mutableStateOf<List<AddressSuggestion>>(emptyList()) }
+    var selectedLatitude by remember { mutableStateOf<Double?>(null) }
+    var selectedLongitude by remember { mutableStateOf<Double?>(null) }
+    var isSearchingAddress by remember { mutableStateOf(false) }
+    val addressScope = rememberCoroutineScope()
+
+    LaunchedEffect(address) {
+        if (address.trim().length < 3) {
+            addressSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(500)
+        isSearchingAddress = true
+        addressSuggestions = FreeAddressSearch.search(address)
+        isSearchingAddress = false
+    }
     var selectedModality by remember { mutableStateOf("Society 7") }
     var selectedDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var selectedTimeHour by remember { mutableStateOf(20) }
@@ -160,10 +183,18 @@ fun CriarPartidaModal(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Address for participants; distance pricing is disabled until maps are integrated.
+            // Endereço com busca gratuita (OpenStreetMap/Nominatim, sem chave
+            // e sem Google). Escolher uma sugestão grava as coordenadas;
+            // sem escolha, o texto digitado vai como endereço.
             OutlinedTextField(
                 value = address,
-                onValueChange = { address = it },
+                onValueChange = {
+                    address = it
+                    // O texto mudou depois da escolha: as coordenadas antigas
+                    // não valem mais para o novo endereço.
+                    selectedLatitude = null
+                    selectedLongitude = null
+                },
                 label = { Text("Endereço completo da partida") },
                 leadingIcon = { Icon(Icons.Filled.LocationOn, contentDescription = null, tint = ApitoGreen) },
                 modifier = Modifier
@@ -177,6 +208,50 @@ fun CriarPartidaModal(
                 ),
                 singleLine = true
             )
+            if (isSearchingAddress) {
+                Text(
+                    text = "Buscando endereço…",
+                    fontSize = 11.sp,
+                    color = ApitoTextSecondary,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
+            }
+            if (addressSuggestions.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = ApitoSurfaceElevated)
+                ) {
+                    Column(modifier = Modifier.padding(6.dp)) {
+                        addressSuggestions.forEach { suggestion ->
+                            TextButton(
+                                onClick = {
+                                    address = suggestion.address
+                                    selectedLatitude = suggestion.latitude
+                                    selectedLongitude = suggestion.longitude
+                                    addressSuggestions = emptyList()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = suggestion.displayName,
+                                    fontSize = 12.sp,
+                                    color = ApitoTextPrimary,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (selectedLatitude != null && selectedLongitude != null) {
+                Text(
+                    text = "Localização encontrada no mapa — toque em “Como chegar” na partida para abrir o OpenStreetMap.",
+                    fontSize = 11.sp,
+                    color = ApitoGreen,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -251,7 +326,7 @@ fun CriarPartidaModal(
                     Icon(Icons.Filled.LocationOn, contentDescription = null, tint = ApitoCyan, modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        "Mapa e cálculo de deslocamento não estão ativos. O endereço será exibido aos participantes e não gera taxa de rota.",
+                        "Mapa gratuito (OpenStreetMap, sem chave e sem Google). O endereço é buscado no Nominatim e abre no mapa externo; não gera custo por uso.",
                         fontSize = 11.sp,
                         color = ApitoTextSecondary
                     )
@@ -369,6 +444,8 @@ fun CriarPartidaModal(
                         price = pricingBreakdown.totalSuggestedPrice,
                         durationHours = durationHours,
                         level = matchLevel,
+                        latitude = selectedLatitude,
+                        longitude = selectedLongitude,
                         onSuccess = { match ->
                             // A tela de pagamento é o único ponto que solicita a cobrança,
                             // evitando duas requisições concorrentes para a mesma partida.

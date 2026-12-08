@@ -289,6 +289,8 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         price: Double,
         durationHours: Double,
         level: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
         onSuccess: (MatchEntity) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -312,7 +314,9 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                     modality = modality,
                     price = price,
                     durationHours = durationHours,
-                    level = level
+                    level = level,
+                    latitude = latitude,
+                    longitude = longitude
                 )
                 res.fold(
                     onSuccess = { match ->

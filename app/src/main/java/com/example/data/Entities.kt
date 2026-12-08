@@ -45,6 +45,9 @@ data class MatchEntity(
     val date: String, // e.g. "2026-10-15"
     val time: String, // e.g. "19:00"
     val location: String,
+    val address: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val modality: String, // futebol, futsal, society, futebol_7
     val price: Double,
     val status: String = "pendente", // pendente, aceita, a_caminho, em_andamento, finalizada, cancelada

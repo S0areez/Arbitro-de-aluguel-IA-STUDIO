@@ -24,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.maps.FreeAddressSearch
 import com.example.ui.ApitoViewModel
 import java.util.Locale
 
@@ -89,6 +91,22 @@ fun ContratanteTrackingScreen(
                 Text("Árbitro: ${current.refereeName.ifBlank { "Aguardando aceite" }}")
                 Text("Modalidade: ${current.modality}")
                 Text("Local: ${current.location}")
+                if (current.address.isNotBlank()) Text("Endereço: ${current.address}")
+                val context = LocalContext.current
+                OutlinedButton(
+                    onClick = {
+                        FreeAddressSearch.openInMaps(
+                            context,
+                            current.latitude,
+                            current.longitude,
+                            current.address,
+                            current.location
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Como chegar (mapa gratuito)")
+                }
                 Text("Data: ${current.date} · ${current.time}")
                 Text("Valor: R$ ${String.format(Locale("pt", "BR"), "%.2f", current.price)}")
                 Text("Check-in contratante: ${if (current.contractorCheckin) "confirmado" else "pendente"}")
