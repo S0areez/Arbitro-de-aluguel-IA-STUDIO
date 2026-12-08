@@ -1,0 +1,7 @@
+[functions.criar-cobranca]
+verify_jwt = true
+
+# O provedor externo não possui JWT Supabase. O endpoint valida segredo compartilhado
+# e assinatura HMAC própria antes de executar a RPC com service_role.
+[functions.abacate-pay-webhook]
+verify_jwt = false
