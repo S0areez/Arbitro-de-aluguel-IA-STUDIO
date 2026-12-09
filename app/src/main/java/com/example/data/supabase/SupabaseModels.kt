@@ -88,6 +88,10 @@ data class SupabaseMatch(
     val billing_expires_at: String? = null,
     val contractor_checkin: Boolean? = false,
     val referee_checkin: Boolean? = false,
+    // Início/fim reais da partida (migration 7). Sem eles o cronômetro
+    // era só memória local e a partida finalizada ficava com 00:00.
+    val started_at: String? = null,
+    val finished_at: String? = null,
     val created_at: String? = null
 )
 
@@ -98,6 +102,11 @@ data class SupabaseMatchEvent(
     val type: String,
     val minute: Int,
     val description: String,
+    // Time do gol ("casa" | "visitante"). Nulo em eventos antigos — na
+    // derivação do placar, gol sem time conta para a Casa. Coluna `team`
+    // em match_events (migration 7). O Moshi omite nulos na escrita, então
+    // eventos sem time continuam funcionando antes da migration 7.
+    val team: String? = null,
     val created_at: String? = null
 )
 
@@ -109,12 +118,24 @@ data class SupabaseWallet(
     val updated_at: String? = null
 )
 
-data class SupabaseRating(
+/**
+ * Avaliação de uma partida. Tabela `public.reviews` (migration 7).
+ *
+ * A tabela NÃO EXISTIA no banco (ERROR 42P01): o endpoint antigo apontava
+ * para `ratings`, que nunca foi criado por nenhuma migration, e o app só
+ * gravava a avaliação no Room local — por isso o feedback enviado pelo
+ * árbitro no teste ao vivo de 2026-12-09 nunca apareceu para o contratante.
+ * Até a migration 7 ser aplicada no Supabase, a escrita remota falha e o
+ * app mantém a avaliação só local (com aviso honesto na tela).
+ */
+data class SupabaseReview(
     val id: String? = null,
     val match_id: String? = null,
     val reviewer_id: String? = null,
-    val referee_id: String? = null,
+    val target_id: String? = null,
     val rating: Float? = 0f,
+    val punctuality: Float? = 0f,
+    val professionalism: Float? = 0f,
     val comment: String? = null,
     val created_at: String? = null
 )

@@ -265,10 +265,32 @@ class SupabaseClient private constructor(context: Context) {
         Result.failure(e)
     }
 
-    suspend fun fetchRatings(): Result<List<SupabaseRating>> = try {
-        val response = api.getRatings(supabaseAnonKey, authorizationHeader())
+    /** Avaliações visíveis para a sessão (RLS: só participantes da partida). */
+    suspend fun fetchReviews(): Result<List<SupabaseReview>> = try {
+        val response = api.getReviews(supabaseAnonKey, authorizationHeader())
         if (response.isSuccessful) Result.success(response.body().orEmpty())
         else Result.failure(Exception(response.errorBody()?.string() ?: "Falha ao carregar avaliações (${response.code()})."))
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun fetchReviewsForMatch(matchId: String): Result<List<SupabaseReview>> = try {
+        val response = api.getReviews(supabaseAnonKey, authorizationHeader(), matchId = "eq.$matchId")
+        if (response.isSuccessful) Result.success(response.body().orEmpty())
+        else Result.failure(Exception(response.errorBody()?.string() ?: "Falha ao carregar avaliações (${response.code()})."))
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    /**
+     * Grava a avaliação no Supabase (tabela `reviews`, migration 7).
+     * Antes da migration 7 o banco responde 42P01 (tabela inexistente) —
+     * quem chama mantém a cópia local e avisa o usuário.
+     */
+    suspend fun createReview(review: SupabaseReview): Result<Unit> = try {
+        val response = api.createReview(supabaseAnonKey, authorizationHeader(), review = review)
+        if (response.isSuccessful) Result.success(Unit)
+        else Result.failure(Exception(response.errorBody()?.string() ?: "Falha ao enviar avaliação (${response.code()})."))
     } catch (e: Exception) {
         Result.failure(e)
     }

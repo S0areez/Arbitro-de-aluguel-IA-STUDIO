@@ -337,6 +337,9 @@ fun MatchItemCard(
     userRole: String,
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    // Placar derivado da súmula (Casa x Visitante). Exibido em partidas
+    // em andamento e finalizadas; nulo quando ainda não há gols.
+    score: com.example.util.MatchScore? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -430,6 +433,16 @@ fun MatchItemCard(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
+
+            if (score != null && match.status in listOf("em_andamento", "finalizada")) {
+                Text(
+                    text = "Placar: ${com.example.util.formatScore(score)}",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    color = ApitoGold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

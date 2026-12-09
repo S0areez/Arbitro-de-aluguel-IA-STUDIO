@@ -71,6 +71,9 @@ import com.example.ui.ApitoViewModel
 import com.example.ui.components.RatingStars
 import com.example.ui.components.StatusBadge
 import com.example.util.checkinBlockedReason
+import com.example.util.deriveScore
+import com.example.util.formatMatchDuration
+import com.example.util.formatScore
 import com.example.ui.theme.ApitoBackground
 import com.example.ui.theme.ApitoBlue
 import com.example.ui.theme.ApitoBorder
@@ -98,6 +101,7 @@ fun ModoPartidaScreen(
     val currentProfile by viewModel.currentProfile.collectAsState()
     val activeMatch by viewModel.activeMatch.collectAsState()
     val events by viewModel.activeMatchEvents.collectAsState()
+    val reviews by viewModel.activeMatchReviews.collectAsState()
     val timerSeconds by viewModel.matchTimerSeconds.collectAsState()
     val isTimerRunning by viewModel.isTimerRunning.collectAsState()
     val shareGps by viewModel.shareGps.collectAsState()
@@ -121,6 +125,7 @@ fun ModoPartidaScreen(
     // Dialog state for adding occurrences
     var showEventDialog by remember { mutableStateOf(false) }
     var selectedEventType by remember { mutableStateOf("gol") }
+    var selectedEventTeam by remember { mutableStateOf("casa") }
     var eventMinute by remember { mutableIntStateOf(1) }
     var eventDescription by remember { mutableStateOf("") }
 
@@ -148,6 +153,15 @@ fun ModoPartidaScreen(
         }
         return
     }
+
+    // Placar derivado da súmula (gols por time; gol sem time conta para
+    // a Casa). Antes nenhum placar era exibido em nenhuma tela.
+    // Depois do null check: aqui o smart cast garante match não-nulo.
+    val score = remember(events) { deriveScore(events) }
+    val showScore = match.status in listOf("em_andamento", "finalizada") || score.totalGoals > 0
+    val alreadyReviewed = reviews.any { it.reviewerId == currentProfile?.id }
+    val canReview = match.status == "finalizada" && !alreadyReviewed &&
+        (isReferee || isContractor) && match.refereeId.isNotBlank()
 
     Column(
         modifier = modifier
@@ -304,6 +318,47 @@ fun ModoPartidaScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = ApitoCyan, modifier = Modifier.size(14.dp))
                                 Text(text = "Chat", fontSize = 11.sp, color = ApitoCyan, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Placar derivado da súmula. Antes a partida finalizada não
+            // exibia placar em nenhuma tela, mesmo com gol registrado.
+            if (showScore) {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, ApitoGold.copy(alpha = 0.4f), RoundedCornerShape(16.dp)),
+                        colors = CardDefaults.cardColors(containerColor = ApitoSurface)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Placar Final",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ApitoTextSecondary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = formatScore(score),
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black,
+                                color = ApitoTextPrimary
+                            )
+                            if (match.status == "finalizada") {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Duração: ${formatMatchDuration(timerSeconds)}",
+                                    fontSize = 12.sp,
+                                    color = ApitoTextMuted
+                                )
                             }
                         }
                     }
@@ -628,6 +683,70 @@ fun ModoPartidaScreen(
                 }
             }
 
+            // Avaliações da partida. Antes o feedback do árbitro era
+            // guardado só no aparelho dele e nunca aparecia aqui; agora
+            // as avaliações vêm do Supabase (tabela `reviews`, migration 7).
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Avaliações",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ApitoTextPrimary
+                    )
+                    if (canReview) {
+                        Button(
+                            onClick = { showReviewDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = ApitoSurfaceElevated, contentColor = ApitoGold),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Avaliar ${if (isReferee) "Contratante" else "Árbitro"}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (reviews.isEmpty()) {
+                item {
+                    Text(
+                        text = if (match.status == "finalizada") "Nenhuma avaliação enviada ainda para esta partida." else "As avaliações aparecem aqui após a partida ser finalizada.",
+                        fontSize = 12.sp,
+                        color = ApitoTextMuted
+                    )
+                }
+            } else {
+                items(reviews) { review ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, ApitoBorder, RoundedCornerShape(12.dp)),
+                        colors = CardDefaults.cardColors(containerColor = ApitoSurface)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = review.reviewerName.ifBlank { "Participante" },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ApitoTextPrimary
+                            )
+                            RatingStars(rating = review.rating.toDouble(), size = 16.dp)
+                            if (review.comment.isNotBlank()) {
+                                Text(
+                                    text = review.comment,
+                                    fontSize = 12.sp,
+                                    color = ApitoTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // GPS Telemetry simulator card
             item {
                 Card(
@@ -719,6 +838,37 @@ fun ModoPartidaScreen(
                         }
                     }
 
+                    // Time do gol: sem ele não dá para derivar o placar.
+                    // Só aparece para gols; o padrão é Casa (gol sem time
+                    // conta para a Casa na derivação do placar).
+                    if (selectedEventType == "gol") {
+                        Text(text = "Time do gol", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ApitoTextSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(Pair("casa", "🏠 Casa"), Pair("visitante", "✈️ Visitante")).forEach { (team, label) ->
+                                val isSel = selectedEventTeam == team
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSel) ApitoGold else ApitoSurfaceElevated)
+                                        .clickable { selectedEventTeam = team }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSel) ApitoBackground else ApitoTextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = eventMinute.toString(),
                         onValueChange = { eventMinute = it.toIntOrNull() ?: 0 },
@@ -755,7 +905,8 @@ fun ModoPartidaScreen(
                                 matchId = matchId,
                                 type = selectedEventType,
                                 minute = eventMinute,
-                                description = eventDescription
+                                description = eventDescription,
+                                team = if (selectedEventType == "gol") selectedEventTeam else null
                             )
                             showEventDialog = false
                             eventDescription = ""
@@ -819,9 +970,14 @@ fun ModoPartidaScreen(
                             punctuality = reviewPunctuality,
                             professionalism = reviewProfessionalism,
                             comment = reviewComment.ifBlank { "Partida conduzida com excelência!" },
-                            onDone = {
+                            onDone = { synced ->
                                 showReviewDialog = false
-                                Toast.makeText(context, "Avaliação salva neste aparelho; ainda não é sincronizada entre contas.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(
+                                    context,
+                                    if (synced) "Avaliação enviada. O outro participante já pode vê-la."
+                                    else "Avaliação salva neste aparelho; ainda não sincronizada com o outro participante.",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
                         )
                     },

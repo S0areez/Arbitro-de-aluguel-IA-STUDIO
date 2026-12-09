@@ -125,21 +125,22 @@ interface SupabaseApi {
         @Query("select") select: String = "*"
     ): Response<List<SupabaseWallet>>
 
-    @GET("rest/v1/ratings")
-    suspend fun getRatings(
+    @GET("rest/v1/reviews")
+    suspend fun getReviews(
         @Header("apikey") apiKey: String,
         @Header("Authorization") auth: String,
+        @Query("match_id") matchId: String? = null,
         @Query("select") select: String = "*",
         @Query("order") order: String = "created_at.desc"
-    ): Response<List<SupabaseRating>>
+    ): Response<List<SupabaseReview>>
 
-    @POST("rest/v1/ratings")
-    suspend fun createRating(
+    @POST("rest/v1/reviews")
+    suspend fun createReview(
         @Header("apikey") apiKey: String,
         @Header("Authorization") auth: String,
         @Header("Prefer") prefer: String = "return=representation",
-        @Body rating: SupabaseRating
-    ): Response<List<SupabaseRating>>
+        @Body review: SupabaseReview
+    ): Response<List<SupabaseReview>>
 
     @POST("functions/v1/criar-cobranca")
     suspend fun criarCobranca(

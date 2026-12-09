@@ -58,6 +58,22 @@ internal fun MatchEntity.toSupabaseMatch(): SupabaseMatch {
     )
 }
 
+/** ISO 8601 do PostgREST ("2026-12-09T16:10:43+00:00" ou "...Z") -> millis. Nulo se inválido. */
+internal fun parseIsoToMillis(iso: String?): Long? {
+    if (iso.isNullOrBlank()) return null
+    return try {
+        java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        try {
+            java.time.Instant.parse(iso).toEpochMilli()
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+internal fun nowIso(): String = java.time.Instant.now().toString()
+
 class ApitoRepository(private val db: AppDatabase, private val supabaseClient: SupabaseClient) {
 
     fun hasSupabaseKey(): Boolean = supabaseClient.hasConfiguredKey()
@@ -86,8 +102,13 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
     fun getMatchEvents(matchId: String): Flow<List<MatchEventEntity>> =
         db.matchEventDao().getEventsByMatch(matchId)
 
+    val allEvents: Flow<List<MatchEventEntity>> = db.matchEventDao().getAllEvents()
+
     fun getReviews(targetId: String): Flow<List<ReviewEntity>> =
         db.reviewDao().getReviewsForTarget(targetId)
+
+    fun getReviewsForMatch(matchId: String): Flow<List<ReviewEntity>> =
+        db.reviewDao().getReviewsForMatch(matchId)
 
     fun getTransactions(userId: String): Flow<List<TransactionEntity>> =
         db.transactionDao().getTransactionsByUser(userId)
@@ -137,7 +158,27 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
     suspend fun updateMatchStatus(matchId: String, status: String): Result<Unit> {
         val remote = supabaseClient.updateMatchStatus(matchId, status)
         if (remote.isFailure) return Result.failure(remote.exceptionOrNull()!!)
+        val nowMillis = System.currentTimeMillis()
         db.matchDao().updateMatchStatus(matchId, status)
+        if (status == "em_andamento") {
+            db.matchDao().updateMatchStartedAt(matchId, nowMillis)
+        } else if (status == "finalizada") {
+            db.matchDao().updateMatchFinishedAt(matchId, nowMillis)
+        }
+        // Registra início/fim no servidor para o cronômetro persistir entre
+        // aparelhos (antes o timer era só memória local e zerava). Best-effort:
+        // antes da migration 7 o banco não tem as colunas (e o guardião de
+        // UPDATE as rejeitaria) — a falha aqui NÃO pode quebrar a mudança
+        // de status, que já foi confirmada acima.
+        try {
+            if (status == "em_andamento") {
+                supabaseClient.updateMatch(matchId, mapOf("started_at" to nowIso()))
+            } else if (status == "finalizada") {
+                supabaseClient.updateMatch(matchId, mapOf("finished_at" to nowIso()))
+            }
+        } catch (_: Exception) {
+            // Ignorado de propósito: duração fica só local até a migration 7.
+        }
         // A conclusão da partida não é prova de repasse. Não creditar carteira localmente.
         return Result.success(Unit)
     }
@@ -233,7 +274,11 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
                     abacateStatus = sm.abacate_status,
                     pixBrCode = sm.pix_br_code,
                     pixBrCodeBase64 = sm.pix_br_code_base64,
-                    billingExpiresAt = sm.billing_expires_at
+                    billingExpiresAt = sm.billing_expires_at,
+                    // Início/fim reais (migration 7): sem eles o cronômetro
+                    // era só memória local e a partida finalizada ficava 00:00.
+                    startedAtMillis = parseIsoToMillis(sm.started_at),
+                    finishedAtMillis = parseIsoToMillis(sm.finished_at)
                 )
             }
             if (matchEntities.isNotEmpty()) {
@@ -250,7 +295,10 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
                         matchId = ev.match_id,
                         type = ev.type,
                         minute = ev.minute,
-                        description = ev.description
+                        description = ev.description,
+                        // Time do gol (migration 7): sem ele não dá para
+                        // derivar o placar Casa x Visitante.
+                        team = ev.team
                     )
                 }
                 if (localEvents.isNotEmpty()) {
@@ -258,6 +306,43 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
                     db.matchEventDao().insertEvents(localEvents)
                     synced += localEvents.size
                 }
+            }
+
+            // Avaliações do Supabase (tabela `reviews`, migration 7). Antes
+            // o sync nem buscava avaliações — o feedback do árbitro ficava
+            // só no aparelho dele e nunca aparecia para o contratante.
+            // Antes da migration 7 a tabela não existe: o fetch falha e o
+            // sync continua (avaliações seguem só locais até lá).
+            try {
+                val remoteReviews = supabaseClient.fetchReviews().getOrThrow()
+                val reviewEntities = remoteReviews.mapNotNull { sr ->
+                    val reviewId = sr.id ?: return@mapNotNull null
+                    ReviewEntity(
+                        id = reviewId,
+                        matchId = sr.match_id.orEmpty(),
+                        reviewerId = sr.reviewer_id.orEmpty(),
+                        // A tabela `reviews` não guarda o nome: resolve pelo
+                        // perfil já sincronizado nesta mesma rodada.
+                        reviewerName = remoteProfiles[sr.reviewer_id]?.full_name ?: "Participante",
+                        targetId = sr.target_id.orEmpty(),
+                        rating = sr.rating ?: 0f,
+                        punctuality = sr.punctuality ?: 0f,
+                        professionalism = sr.professionalism ?: 0f,
+                        comment = sr.comment.orEmpty()
+                    )
+                }
+                if (reviewEntities.isNotEmpty()) {
+                    // A cópia remota é a fonte de verdade: remove as locais
+                    // daquelas partidas antes de inserir (evita duplicatas
+                    // com id local diferente do id do servidor).
+                    reviewEntities.map { it.matchId }.distinct().forEach { mid ->
+                        db.reviewDao().clearReviewsForMatch(mid)
+                    }
+                    db.reviewDao().insertReviews(reviewEntities)
+                    synced += reviewEntities.size
+                }
+            } catch (_: Exception) {
+                // Tabela `reviews` ainda não criada (migration 7 pendente).
             }
             Result.success(synced)
         } catch (error: Exception) {
@@ -421,23 +506,47 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
         )
     }
 
-    suspend fun addMatchEvent(matchId: String, type: String, minute: Int, description: String, userId: String): Result<Unit> {
-        val remote = supabaseClient.createMatchEvent(
-            SupabaseMatchEvent(
-                match_id = matchId,
-                user_id = userId,
-                type = type,
-                minute = minute,
-                description = description
-            )
+    suspend fun addMatchEvent(
+        matchId: String,
+        type: String,
+        minute: Int,
+        description: String,
+        userId: String,
+        team: String? = null
+    ): Result<Unit> {
+        val event = SupabaseMatchEvent(
+            match_id = matchId,
+            user_id = userId,
+            type = type,
+            minute = minute,
+            description = description,
+            team = team
         )
+        var remote = supabaseClient.createMatchEvent(event)
+        if (remote.isFailure && team != null) {
+            // A coluna `team` só existe após a migration 7. Se o banco
+            // ainda não a tem, o INSERT com team falha — tenta de novo sem
+            // o time em vez de perder a ocorrência. O placar fica sem
+            // atribuição de time (gol conta para a Casa) até a migration.
+            remote = supabaseClient.createMatchEvent(event.copy(team = null))
+        }
         if (remote.isFailure) return Result.failure(remote.exceptionOrNull()!!)
         db.matchEventDao().insertEvent(
-            MatchEventEntity(matchId = matchId, type = type, minute = minute, description = description)
+            MatchEventEntity(matchId = matchId, type = type, minute = minute, description = description, team = team)
         )
         return Result.success(Unit)
     }
 
+    /**
+     * Grava a avaliação no Supabase (tabela `reviews`, migration 7) e
+     * mantém a cópia local. Antes o método só inseria no Room — o feedback
+     * do árbitro ficava no aparelho dele e nunca chegava ao contratante
+     * (foi o que ocorreu no teste ao vivo de 2026-12-09).
+     *
+     * Retorna failure quando a escrita remota falha (ex.: tabela ainda
+     * não criada porque a migration 7 não foi aplicada) — a cópia local
+     * já foi salva, e quem chama avisa o usuário com honestidade.
+     */
     suspend fun addReview(
         matchId: String,
         reviewerId: String,
@@ -447,7 +556,18 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
         punctuality: Float,
         professionalism: Float,
         comment: String
-    ) {
+    ): Result<Unit> {
+        val remote = supabaseClient.createReview(
+            com.example.data.supabase.SupabaseReview(
+                match_id = matchId,
+                reviewer_id = reviewerId,
+                target_id = targetId,
+                rating = rating,
+                punctuality = punctuality,
+                professionalism = professionalism,
+                comment = comment
+            )
+        )
         db.reviewDao().insertReview(
             ReviewEntity(
                 matchId = matchId,
@@ -460,6 +580,14 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
                 comment = comment
             )
         )
+        return remote
+    }
+
+    /** Carteira real do Supabase (balance/pending_balance). RLS só devolve a própria. */
+    suspend fun getWallet(userId: String): Result<com.example.data.supabase.SupabaseWallet?> {
+        return supabaseClient.fetchWallets().map { wallets ->
+            wallets.firstOrNull { it.user_id == userId }
+        }
     }
 
     suspend fun withdrawFunds(userId: String, amount: Double, pixKey: String): Result<Unit> {

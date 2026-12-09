@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReviewEntity::class,
         TransactionEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,6 +34,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Placar (time do gol) e cronômetro persistido (início/fim da partida).
+        // Validação ao vivo 2026-12-09: placar ausente e cronômetro 00:00
+        // numa partida finalizada.
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE match_events ADD COLUMN team TEXT")
+                database.execSQL("ALTER TABLE matches ADD COLUMN startedAtMillis INTEGER")
+                database.execSQL("ALTER TABLE matches ADD COLUMN finishedAtMillis INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -43,7 +54,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "apito_database"
-                ).addMigrations(MIGRATION_2_3)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     // Room contém cache recuperável; contas e partidas válidas vêm do Supabase.
                     // Versões antigas sem caminho de migração podem ser reconstruídas sem travar o app.
                     .fallbackToDestructiveMigration()

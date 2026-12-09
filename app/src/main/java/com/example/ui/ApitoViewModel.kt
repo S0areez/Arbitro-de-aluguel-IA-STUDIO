@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ApitoRepository
 import com.example.data.supabase.SupabaseChatMessage
+import com.example.data.supabase.SupabaseWallet
 import com.example.data.AppDatabase
 import com.example.data.MatchEntity
 import com.example.data.MatchEventEntity
@@ -15,6 +16,8 @@ import com.example.data.TransactionEntity
 import com.example.data.abacatepay.AbacateBillingData
 import com.example.data.abacatepay.AbacatePayClient
 import com.example.util.ApitoSoundManager
+import com.example.util.MatchScore
+import com.example.util.deriveScore
 import com.example.util.friendlyServerError
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -81,6 +85,7 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedRole.value = profile.role
                     isAuthenticated.value = true
                     loadTransactions(profile.id)
+                    refreshWallet()
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -130,6 +135,7 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedRole.value = profile.role
                     isAuthenticated.value = true
                     loadTransactions(profile.id)
+                    refreshWallet()
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -152,12 +158,14 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         supabaseSyncMessage.value = null
         _activeMatch.value = null
         _activeMatchEvents.value = emptyList()
+        _activeMatchReviews.value = emptyList()
         _currentProfile.value = null
         _selectedRole.value = "contratante"
         currentIncomingOffer.value = null
         countdownJob?.cancel()
         ApitoSoundManager.stopSound()
         stopTimer()
+        _wallet.value = null
         _transactions.value = emptyList()
         _chatMessages.value = emptyMap()
         viewModelScope.launch {
@@ -391,12 +399,46 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
     private val _transactions = MutableStateFlow<List<TransactionEntity>>(emptyList())
     val transactions: StateFlow<List<TransactionEntity>> = _transactions.asStateFlow()
 
+    // Carteira real do Supabase (balance/pending_balance). Antes a tela
+    // mostrava uma mensagem fixa de "financeiro não habilitado" sem ler
+    // nada — mas o banco já tinha pending_balance 115.00 para o árbitro
+    // da partida de teste de 2026-12-09. Nulo = sem carteira encontrada.
+    private val _wallet = MutableStateFlow<SupabaseWallet?>(null)
+    val wallet: StateFlow<SupabaseWallet?> = _wallet.asStateFlow()
+
+    private val _walletLoading = MutableStateFlow(false)
+    val walletLoading: StateFlow<Boolean> = _walletLoading.asStateFlow()
+
+    fun refreshWallet() {
+        val userId = _currentProfile.value?.id ?: return
+        viewModelScope.launch {
+            _walletLoading.value = true
+            repository.getWallet(userId)
+                .onSuccess { _wallet.value = it }
+                .onFailure { operationError.value = friendlyServerError(it.message, "Não foi possível carregar a carteira.") }
+            _walletLoading.value = false
+        }
+    }
+
     // Live Match Tracker State
     private val _activeMatch = MutableStateFlow<MatchEntity?>(null)
     val activeMatch: StateFlow<MatchEntity?> = _activeMatch.asStateFlow()
 
     private val _activeMatchEvents = MutableStateFlow<List<MatchEventEntity>>(emptyList())
     val activeMatchEvents: StateFlow<List<MatchEventEntity>> = _activeMatchEvents.asStateFlow()
+
+    // Avaliações da partida ativa (lidas do Supabase via sync; antes o app
+    // nunca as carregava, por isso o feedback do árbitro não aparecia).
+    private val _activeMatchReviews = MutableStateFlow<List<ReviewEntity>>(emptyList())
+    val activeMatchReviews: StateFlow<List<ReviewEntity>> = _activeMatchReviews.asStateFlow()
+
+    // Placar por partida, derivado dos eventos de gol (Casa x Visitante).
+    val matchScores: StateFlow<Map<String, MatchScore>> = repository.allEvents
+        .map { events ->
+            events.groupBy { it.matchId }
+                .mapValues { (_, evs) -> deriveScore(evs) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _matchTimerSeconds = MutableStateFlow(0L)
     val matchTimerSeconds: StateFlow<Long> = _matchTimerSeconds.asStateFlow()
@@ -425,6 +467,7 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedRole.value = profile.role
                     isAuthenticated.value = true
                     loadTransactions(profile.id)
+                    refreshWallet()
                 } else {
                     if (!supabaseClient.hasActiveSession() || initialSync.isSuccess) {
                         supabaseClient.clearSession()
@@ -478,6 +521,7 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         _currentProfile.value = profile
         _selectedRole.value = profile.role
         loadTransactions(profile.id)
+        refreshWallet()
     }
 
     private fun loadTransactions(userId: String) {
@@ -622,14 +666,58 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
     fun loadMatchDetail(matchId: String) {
         _activeMatch.value = null
         _activeMatchEvents.value = emptyList()
+        _activeMatchReviews.value = emptyList()
+        resetTimer()
         viewModelScope.launch {
             repository.getMatch(matchId).collect { match ->
                 _activeMatch.value = match
+                syncTimerWithMatch(match)
             }
         }
         viewModelScope.launch {
             repository.getMatchEvents(matchId).collect { events ->
                 _activeMatchEvents.value = events
+            }
+        }
+        viewModelScope.launch {
+            repository.getReviewsForMatch(matchId).collect { reviews ->
+                _activeMatchReviews.value = reviews
+            }
+        }
+    }
+
+    /**
+     * Alinha o cronômetro com o servidor.
+     *
+     * Causa raiz do cronômetro 00:00 na validação ao vivo de 2026-12-09:
+     * o timer era só memória local e só rodava no aparelho que apertou
+     * "Iniciar Partida" — o contratante via 00:00 para sempre, e ao
+     * finalizar nada registrava a duração. Agora o início/fim vêm de
+     * matches.started_at/finished_at (migration 7): em andamento, o
+     * cronômetro parte do tempo já decorrido; finalizada, mostra a
+     * duração total. Sem timestamps (partidas antigas ou migration 7
+     * ainda não aplicada), o timer fica em 00:00 e a tela diz que a
+     * duração não foi registrada — em vez de fingir um valor.
+     */
+    private fun syncTimerWithMatch(match: MatchEntity?) {
+        if (match == null) return
+        when (match.status) {
+            "em_andamento" -> {
+                val started = match.startedAtMillis
+                if (started != null) {
+                    _matchTimerSeconds.value =
+                        ((System.currentTimeMillis() - started) / 1000).coerceAtLeast(0)
+                    startTimer()
+                }
+            }
+            "finalizada" -> {
+                val started = match.startedAtMillis
+                val finished = match.finishedAtMillis
+                if (started != null && finished != null) {
+                    _matchTimerSeconds.value =
+                        ((finished - started) / 1000).coerceAtLeast(0)
+                }
+                stopTimer()
             }
         }
     }
@@ -669,9 +757,13 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                 onResult(false)
                 return@launch
             }
-            _activeMatch.value = _activeMatch.value?.copy(status = newStatus)
-            if (newStatus == "em_andamento") startTimer()
-            else if (newStatus == "finalizada" || newStatus == "cancelada") stopTimer()
+            _activeMatch.value = _activeMatch.value?.copy(
+                status = newStatus,
+                startedAtMillis = if (newStatus == "em_andamento") System.currentTimeMillis() else _activeMatch.value?.startedAtMillis,
+                finishedAtMillis = if (newStatus == "finalizada") System.currentTimeMillis() else _activeMatch.value?.finishedAtMillis
+            )
+            syncTimerWithMatch(_activeMatch.value)
+            if (newStatus == "cancelada") stopTimer()
             onResult(true)
         }
     }
@@ -711,10 +803,10 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Log occurrence event during match
-    fun addMatchEvent(matchId: String, type: String, minute: Int, description: String) {
+    fun addMatchEvent(matchId: String, type: String, minute: Int, description: String, team: String? = null) {
         viewModelScope.launch {
             val userId = _currentProfile.value?.id ?: return@launch
-            val result = repository.addMatchEvent(matchId, type, minute, description, userId)
+            val result = repository.addMatchEvent(matchId, type, minute, description, userId, team)
             if (result.isFailure) operationError.value = friendlyServerError(
                 result.exceptionOrNull()?.message,
                 "Não foi possível registrar a ocorrência."
@@ -722,7 +814,9 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Post-Match Review
+    // Post-Match Review. onDone(true) = avaliação visível para o outro
+    // participante; onDone(false) = só salva neste aparelho (tabela
+    // `reviews` ainda não existe no banco — falta aplicar a migration 7).
     fun submitReview(
         matchId: String,
         targetId: String,
@@ -730,11 +824,11 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         punctuality: Float,
         professionalism: Float,
         comment: String,
-        onDone: () -> Unit
+        onDone: (Boolean) -> Unit
     ) {
         val user = _currentProfile.value ?: return
         viewModelScope.launch {
-            repository.addReview(
+            val result = repository.addReview(
                 matchId = matchId,
                 reviewerId = user.id,
                 reviewerName = user.fullName,
@@ -744,7 +838,13 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                 professionalism = professionalism,
                 comment = comment
             )
-            onDone()
+            if (result.isFailure) {
+                operationError.value = friendlyServerError(
+                    result.exceptionOrNull()?.message,
+                    "Avaliação salva neste aparelho; ainda não sincronizada com o outro participante."
+                )
+            }
+            onDone(result.isSuccess)
         }
     }
 

@@ -47,6 +47,7 @@ fun PartidasScreen(
 ) {
     val currentProfile by viewModel.currentProfile.collectAsState()
     val allMatches by viewModel.allMatches.collectAsState()
+    val matchScores by viewModel.matchScores.collectAsState()
     val role = currentProfile?.role ?: "contratante"
 
     var selectedTab by remember { mutableStateOf("ativas") }
@@ -142,7 +143,11 @@ fun PartidasScreen(
                         onClick = { onNavigateToMatch(match.id) },
                         onDelete = {
                             viewModel.deleteMatch(match.id)
-                        }
+                        },
+                        // Partida finalizada sem nenhum gol registrado:
+                        // o placar é 0 x 0, não ausência de placar.
+                        score = matchScores[match.id]
+                            ?: if (match.status == "finalizada") com.example.util.MatchScore() else null
                     )
                 }
             }

@@ -69,6 +69,14 @@ interface MatchDao {
     @Query("UPDATE matches SET status = :status WHERE id = :id")
     suspend fun updateMatchStatus(id: String, status: String)
 
+    // Início/fim reais da partida (cronômetro persistido, migration 7).
+    // Separados de propósito: finalizar não pode apagar o início registrado.
+    @Query("UPDATE matches SET startedAtMillis = :startedAt WHERE id = :id")
+    suspend fun updateMatchStartedAt(id: String, startedAt: Long)
+
+    @Query("UPDATE matches SET finishedAtMillis = :finishedAt WHERE id = :id")
+    suspend fun updateMatchFinishedAt(id: String, finishedAt: Long)
+
     @Query("UPDATE matches SET contractorCheckin = :checkin WHERE id = :id")
     suspend fun updateContractorCheckin(id: String, checkin: Boolean)
 
@@ -87,6 +95,9 @@ interface MatchDao {
 
 @Dao
 interface MatchEventDao {
+    @Query("SELECT * FROM match_events ORDER BY minute ASC, createdAt ASC")
+    fun getAllEvents(): Flow<List<MatchEventEntity>>
+
     @Query("SELECT * FROM match_events WHERE matchId = :matchId ORDER BY minute ASC, createdAt ASC")
     fun getEventsByMatch(matchId: String): Flow<List<MatchEventEntity>>
 
@@ -108,11 +119,19 @@ interface ReviewDao {
     @Query("SELECT * FROM reviews WHERE targetId = :targetId ORDER BY createdAt DESC")
     fun getReviewsForTarget(targetId: String): Flow<List<ReviewEntity>>
 
+    @Query("SELECT * FROM reviews WHERE matchId = :matchId ORDER BY createdAt DESC")
+    fun getReviewsForMatch(matchId: String): Flow<List<ReviewEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReview(review: ReviewEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReviews(reviews: List<ReviewEntity>)
+
+    // Ao sincronizar, a cópia remota substitui a local da mesma partida:
+    // sem isso a mesma avaliação aparecia duas vezes (id local + id remoto).
+    @Query("DELETE FROM reviews WHERE matchId = :matchId")
+    suspend fun clearReviewsForMatch(matchId: String)
 
     @Query("DELETE FROM reviews")
     suspend fun clearReviews()

@@ -63,6 +63,12 @@ data class MatchEntity(
     val pixBrCode: String? = null,
     val pixBrCodeBase64: String? = null,
     val billingExpiresAt: String? = null,
+    // Início/fim reais da partida (colunas started_at/finished_at no
+    // Supabase, migration 7). Sem eles o cronômetro era só memória local
+    // e zerava ao trocar de aparelho — a partida finalizada de 2026-12-09
+    // ficou com 00:00 e sem duração registrada.
+    val startedAtMillis: Long? = null,
+    val finishedAtMillis: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -73,6 +79,10 @@ data class MatchEventEntity(
     val type: String, // "gol", "cartao_amarelo", "cartao_vermelho", "falta"
     val minute: Int,
     val description: String,
+    // Time do gol ("casa" | "visitante"). Nulo em eventos antigos ou em
+    // eventos que não são gol — na derivação do placar, gol sem time
+    // conta para a Casa. Coluna `team` em match_events (migration 7).
+    val team: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
