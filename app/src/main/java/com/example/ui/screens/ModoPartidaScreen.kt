@@ -22,9 +22,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddAlert
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocationOn
@@ -47,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.ApitoViewModel
 import com.example.ui.components.RatingStars
 import com.example.ui.components.StatusBadge
+import com.example.util.checkinBlockedReason
 import com.example.ui.theme.ApitoBackground
 import com.example.ui.theme.ApitoBlue
 import com.example.ui.theme.ApitoBorder
@@ -88,6 +91,7 @@ fun ModoPartidaScreen(
     matchId: String,
     viewModel: ApitoViewModel,
     onBack: () -> Unit,
+    onNavigateToChat: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -97,9 +101,17 @@ fun ModoPartidaScreen(
     val timerSeconds by viewModel.matchTimerSeconds.collectAsState()
     val isTimerRunning by viewModel.isTimerRunning.collectAsState()
     val shareGps by viewModel.shareGps.collectAsState()
+    val operationError by viewModel.operationError.collectAsState()
 
     LaunchedEffect(matchId) {
         viewModel.loadMatchDetail(matchId)
+    }
+
+    // O erro de operação pertence a esta tela: ao sair dela, ele é limpo
+    // para nunca reaparecer em outra tela (o vazamento anterior fazia o
+    // banner de check-in grudado na tela de login).
+    DisposableEffect(matchId) {
+        onDispose { viewModel.clearOperationError() }
     }
 
     val match = activeMatch
@@ -178,6 +190,38 @@ fun ModoPartidaScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Erro de operação desta tela (ex.: check-in recusado pelo
+            // servidor). Mensagem já vem traduzida do ViewModel; o banner é
+            // local e pode ser dispensado — nunca vaza para a tela de login.
+            if (!operationError.isNullOrBlank()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ApitoRed.copy(alpha = 0.15f))
+                            .border(1.dp, ApitoRed.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Warning, null, tint = ApitoRed, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = operationError.orEmpty(),
+                            fontSize = 12.sp,
+                            color = ApitoTextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { viewModel.clearOperationError() },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Fechar aviso", tint = ApitoTextSecondary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
             // Match Header Card
             item {
                 Card(
@@ -233,20 +277,33 @@ fun ModoPartidaScreen(
                                 color = ApitoTextPrimary
                             )
 
-                            // Contact Action
+                            // Chat com o outro participante da partida. Antes este
+                            // botão fingia uma ligação ("Ligando para o
+                            // organizador...") sem discar nada. O chat só existe
+                            // quando há árbitro designado; antes disso, explica
+                            // o motivo em vez de abrir uma conversa vazia.
+                            val hasReferee = match.refereeId.isNotBlank()
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(ApitoSurfaceElevated)
                                     .clickable {
-                                        Toast.makeText(context, "Ligando para o organizador...", Toast.LENGTH_SHORT).show()
+                                        if (hasReferee) {
+                                            onNavigateToChat(matchId)
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                "O chat com o árbitro abre após a confirmação do pagamento e o aceite da partida.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
                                     }
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Filled.Call, contentDescription = null, tint = ApitoCyan, modifier = Modifier.size(14.dp))
-                                Text(text = "Contato", fontSize = 11.sp, color = ApitoCyan, fontWeight = FontWeight.Bold)
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = ApitoCyan, modifier = Modifier.size(14.dp))
+                                Text(text = "Chat", fontSize = 11.sp, color = ApitoCyan, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -273,6 +330,22 @@ fun ModoPartidaScreen(
                             color = ApitoTextPrimary
                         )
 
+                        // O servidor só aceita check-in com a partida
+                        // "aceita" ou "em_andamento" (trigger do banco).
+                        // Em qualquer outro estado o botão fica desabilitado
+                        // com o motivo — antes o usuário tocava e recebia
+                        // o erro cru do banco (P0001).
+                        val checkinBlockedReason = checkinBlockedReason(match.status)
+                        val checkinAllowed = checkinBlockedReason == null
+
+                        if (checkinBlockedReason != null) {
+                            Text(
+                                text = checkinBlockedReason,
+                                fontSize = 11.sp,
+                                color = ApitoTextMuted
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -285,7 +358,7 @@ fun ModoPartidaScreen(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (cChecked) ApitoGreen.copy(alpha = 0.15f) else ApitoSurfaceElevated)
                                     .border(1.dp, if (cChecked) ApitoGreen else ApitoBorder, RoundedCornerShape(12.dp))
-                                    .clickable(enabled = isContractor && !cChecked) {
+                                    .clickable(enabled = isContractor && !cChecked && checkinAllowed) {
                                         viewModel.toggleContractorCheckin(matchId)
                                     }
                                     .padding(12.dp)
@@ -322,7 +395,7 @@ fun ModoPartidaScreen(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (rChecked) ApitoGreen.copy(alpha = 0.15f) else ApitoSurfaceElevated)
                                     .border(1.dp, if (rChecked) ApitoGreen else ApitoBorder, RoundedCornerShape(12.dp))
-                                    .clickable(enabled = isReferee && !rChecked) {
+                                    .clickable(enabled = isReferee && !rChecked && checkinAllowed) {
                                         viewModel.toggleRefereeCheckin(matchId)
                                     }
                                     .padding(12.dp)

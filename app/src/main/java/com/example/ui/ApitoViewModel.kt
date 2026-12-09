@@ -15,6 +15,7 @@ import com.example.data.TransactionEntity
 import com.example.data.abacatepay.AbacateBillingData
 import com.example.data.abacatepay.AbacatePayClient
 import com.example.util.ApitoSoundManager
+import com.example.util.friendlyServerError
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +42,20 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
 
     val authLoading = MutableStateFlow(false)
     val authError = MutableStateFlow<String?>(null)
+    // Erros de operações dentro do app (check-in, aceite, súmula, chat...).
+    // Separado de authError de propósito: authError alimenta o banner da tela
+    // de login, e um erro de operação nunca pode vazar para lá nem sobreviver
+    // ao logout. Telas autenticadas exibem operationError localmente.
+    val operationError = MutableStateFlow<String?>(null)
     val isAuthenticated = MutableStateFlow(prefs.getString("user_id", null) != null)
+
+    fun clearOperationError() {
+        operationError.value = null
+    }
+
+    fun clearAuthError() {
+        authError.value = null
+    }
 
     fun hasAbacateApiKey(): Boolean = repository.hasSupabaseKey()
     fun hasSupabaseKey(): Boolean = repository.hasSupabaseKey()
@@ -129,6 +143,15 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         supabaseClient.clearSession()
         prefs.edit().clear().apply()
         isAuthenticated.value = false
+        // Nenhum erro pode sobreviver ao logout: sem isso, um erro de
+        // operação (ex.: check-in recusado) reaparecia como banner na tela
+        // de login, que lê authError.
+        authError.value = null
+        operationError.value = null
+        billingErrorMessage.value = null
+        supabaseSyncMessage.value = null
+        _activeMatch.value = null
+        _activeMatchEvents.value = emptyList()
         _currentProfile.value = null
         _selectedRole.value = "contratante"
         currentIncomingOffer.value = null
@@ -242,7 +265,7 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         val offer = currentIncomingOffer.value ?: return
         val currentRef = _currentProfile.value
         if (currentRef == null || currentRef.role != "arbitro") {
-            authError.value = "Entre em uma conta de árbitro para aceitar esta partida."
+            operationError.value = "Entre em uma conta de árbitro para aceitar esta partida."
             return
         }
         val refId = currentRef.id
@@ -258,7 +281,10 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                 repository.syncWithSupabase(forceClearLocal = false)
                 onAccepted(offer.id)
             } else {
-                authError.value = result.exceptionOrNull()?.message ?: "Partida indisponível."
+                operationError.value = friendlyServerError(
+                    result.exceptionOrNull()?.message,
+                    "Partida indisponível."
+                )
             }
         }
     }
@@ -442,7 +468,7 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
     fun switchRole(role: String) {
         val signedInProfile = _currentProfile.value ?: return
         if (signedInProfile.role != role) {
-            authError.value = "O tipo de conta é definido no cadastro. Entre com outra conta para usar o outro perfil."
+            operationError.value = "O tipo de conta é definido no cadastro. Entre com outra conta para usar o outro perfil."
             return
         }
         _selectedRole.value = signedInProfile.role
@@ -469,8 +495,11 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                 _currentProfile.value = updated
                 onResult(true, "Perfil sincronizado com o servidor.")
             } else {
-                val message = result.exceptionOrNull()?.message ?: "Não foi possível sincronizar o perfil."
-                authError.value = message
+                val message = friendlyServerError(
+                    result.exceptionOrNull()?.message,
+                    "Não foi possível sincronizar o perfil."
+                )
+                operationError.value = message
                 onResult(false, message)
             }
         }
@@ -484,7 +513,10 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
             repository.getChatMessages(matchId).onSuccess { messages ->
                 _chatMessages.value = _chatMessages.value + (matchId to messages)
             }.onFailure { error ->
-                authError.value = error.message ?: "Não foi possível atualizar o chat."
+                operationError.value = friendlyServerError(
+                    error.message,
+                    "Não foi possível atualizar o chat."
+                )
             }
         }
     }
@@ -497,7 +529,13 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                 refreshChatMessages(matchId)
                 onResult(true, "Mensagem enviada.")
             } else {
-                onResult(false, result.exceptionOrNull()?.message ?: "Falha ao enviar mensagem.")
+                onResult(
+                    false,
+                    friendlyServerError(
+                        result.exceptionOrNull()?.message,
+                        "Falha ao enviar mensagem."
+                    )
+                )
             }
         }
     }
@@ -601,7 +639,10 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         val newCheckin = !current.contractorCheckin
         viewModelScope.launch {
             val result = repository.setContractorCheckin(matchId, newCheckin)
-            if (result.isSuccess) _activeMatch.value = current.copy(contractorCheckin = newCheckin) else authError.value = result.exceptionOrNull()?.message
+            if (result.isSuccess) _activeMatch.value = current.copy(contractorCheckin = newCheckin) else operationError.value = friendlyServerError(
+                result.exceptionOrNull()?.message,
+                "Não foi possível confirmar o check-in. Tente novamente."
+            )
         }
     }
 
@@ -610,7 +651,10 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         val newCheckin = !current.refereeCheckin
         viewModelScope.launch {
             val result = repository.setRefereeCheckin(matchId, newCheckin)
-            if (result.isSuccess) _activeMatch.value = current.copy(refereeCheckin = newCheckin) else authError.value = result.exceptionOrNull()?.message
+            if (result.isSuccess) _activeMatch.value = current.copy(refereeCheckin = newCheckin) else operationError.value = friendlyServerError(
+                result.exceptionOrNull()?.message,
+                "Não foi possível confirmar o check-in. Tente novamente."
+            )
         }
     }
 
@@ -618,7 +662,10 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = repository.updateMatchStatus(matchId, newStatus)
             if (result.isFailure) {
-                authError.value = result.exceptionOrNull()?.message ?: "Não foi possível atualizar a partida."
+                operationError.value = friendlyServerError(
+                    result.exceptionOrNull()?.message,
+                    "Não foi possível atualizar a partida."
+                )
                 onResult(false)
                 return@launch
             }
@@ -668,7 +715,10 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val userId = _currentProfile.value?.id ?: return@launch
             val result = repository.addMatchEvent(matchId, type, minute, description, userId)
-            if (result.isFailure) authError.value = result.exceptionOrNull()?.message
+            if (result.isFailure) operationError.value = friendlyServerError(
+                result.exceptionOrNull()?.message,
+                "Não foi possível registrar a ocorrência."
+            )
         }
     }
 

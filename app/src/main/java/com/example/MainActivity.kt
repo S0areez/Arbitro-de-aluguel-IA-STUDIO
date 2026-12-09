@@ -243,7 +243,8 @@ fun ApitoApp(viewModel: ApitoViewModel = viewModel()) {
                     ModoPartidaScreen(
                         matchId = screen.matchId,
                         viewModel = viewModel,
-                        onBack = { navigateBack() }
+                        onBack = { navigateBack() },
+                        onNavigateToChat = { matchId -> navigateTo(Screen.ChatTemporario(matchId)) }
                     )
                 }
 

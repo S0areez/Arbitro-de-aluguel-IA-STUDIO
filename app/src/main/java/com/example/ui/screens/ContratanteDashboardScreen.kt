@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Verified
@@ -53,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -97,7 +94,6 @@ fun ContratanteDashboardScreen(
     val upcomingMatches = contractorMatches.filter { it.status != "finalizada" }
     val pendingPaymentMatch = upcomingMatches.firstOrNull { it.status == "awaiting_payment" || it.status == "pending_payment" }
     val activeMatch = upcomingMatches.firstOrNull { it.status != "awaiting_payment" && it.status != "pending_payment" && (it.status == "a_caminho" || it.status == "em_andamento" || it.status == "aceita") }
-    val context = LocalContext.current
     var showCriarPartidaModal by remember { mutableStateOf(false) }
 
     Column(
@@ -431,16 +427,16 @@ fun ContratanteDashboardScreen(
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     IconButton(
-                                        onClick = { Toast.makeText(context, "Ligando para o árbitro...", Toast.LENGTH_SHORT).show() },
+                                        onClick = { onNavigateToChat(activeMatch.id) },
                                         modifier = Modifier.size(36.dp).clip(CircleShape).background(ApitoSurfaceElevated)
                                     ) {
-                                        Icon(Icons.Filled.Phone, null, tint = ApitoCyan, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Filled.Chat, null, tint = ApitoCyan, modifier = Modifier.size(16.dp))
                                     }
                                     IconButton(
                                         onClick = { onNavigateToMatch(activeMatch.id) },
                                         modifier = Modifier.size(36.dp).clip(CircleShape).background(ApitoSurfaceElevated)
                                     ) {
-                                        Icon(Icons.Filled.Chat, null, tint = ApitoGold, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = ApitoGold, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
