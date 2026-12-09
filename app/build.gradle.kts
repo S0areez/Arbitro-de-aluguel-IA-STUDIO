@@ -8,7 +8,12 @@ plugins {
 
 android {
   namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  // Antes: compileSdk 36 com minorApiLevel = 1. Isso exige a plataforma
+  // "android-36.1", que não existe no repositório público do SDK (só há
+  // android-36 base e pacotes de extensão) e quebra o build fora do
+  // Android Studio canary. O app não usa APIs do nível menor 1, então
+  // compilar contra o 36 base não muda comportamento.
+  compileSdk = 36
 
   defaultConfig {
     applicationId = "com.aistudio.arbitrodealuguel.apito"

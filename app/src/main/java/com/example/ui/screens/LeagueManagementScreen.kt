@@ -38,7 +38,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,8 +70,10 @@ fun LeagueManagementScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val leagueScope = rememberCoroutineScope()
     var csvText by remember { mutableStateOf("") }
     var resultReport by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var isProcessing by remember { mutableStateOf(false) }
 
     val sampleCsv = """
         2026-10-25, 14:00, Arena Morumbi - Campo 1, society
@@ -212,10 +216,32 @@ fun LeagueManagementScreen(
                             Toast.makeText(context, "Cole os dados dos jogos primeiro.", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        val report = viewModel.importLeagueMatches(csvText)
-                        resultReport = report
-                        Toast.makeText(context, "Jogos processados e árbitros escalados!", Toast.LENGTH_SHORT).show()
+                        // A importação é suspensa: o relatório só aparece
+                        // depois que cada partida foi de fato criada (ou
+                        // falhou) no Supabase. Antes o relatório era
+                        // exibido antes de qualquer INSERT.
+                        isProcessing = true
+                        leagueScope.launch {
+                            val report = viewModel.importLeagueMatches(csvText)
+                            resultReport = report
+                            isProcessing = false
+                            if (report.first > 0) {
+                                Toast.makeText(
+                                    context,
+                                    "${report.first} jogo(s) criado(s) e árbitros escalados!" +
+                                        if (report.second > 0) " ${report.second} falharam." else "",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Nenhuma partida foi criada. Verifique a conexão e tente novamente.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
                     },
+                    enabled = !isProcessing,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -225,18 +251,31 @@ fun LeagueManagementScreen(
                 ) {
                     Icon(Icons.Filled.Upload, null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Processar e Escalar Árbitros", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(
+                        if (isProcessing) "Processando…" else "Processar e Escalar Árbitros",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
                 }
             }
 
             if (resultReport != null) {
+                val (createdCount, failedCount) = resultReport!!
+                val allSucceeded = failedCount == 0 && createdCount > 0
                 item {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(ApitoGreen.copy(alpha = 0.15f))
-                            .border(1.dp, ApitoGreen, RoundedCornerShape(14.dp)),
+                            .background(
+                                if (allSucceeded) ApitoGreen.copy(alpha = 0.15f)
+                                else ApitoGold.copy(alpha = 0.15f)
+                            )
+                            .border(
+                                1.dp,
+                                if (allSucceeded) ApitoGreen else ApitoGold,
+                                RoundedCornerShape(14.dp)
+                            ),
                         colors = CardDefaults.cardColors(containerColor = ApitoSurface)
                     ) {
                         Row(
@@ -244,16 +283,23 @@ fun LeagueManagementScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Filled.CheckCircle, null, tint = ApitoGreen, modifier = Modifier.size(24.dp))
+                            Icon(
+                                Icons.Filled.CheckCircle,
+                                null,
+                                tint = if (allSucceeded) ApitoGreen else ApitoGold,
+                                modifier = Modifier.size(24.dp)
+                            )
                             Column {
                                 Text(
-                                    text = "Escalação Concluída com Sucesso!",
+                                    text = if (createdCount > 0) "Escalação Concluída com Sucesso!"
+                                    else "Nenhuma partida foi criada",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
-                                    color = ApitoGreen
+                                    color = if (allSucceeded) ApitoGreen else ApitoGold
                                 )
                                 Text(
-                                    text = "Foram criadas e associadas as partidas no seu Dashboard.",
+                                    text = "$createdCount partida(s) criada(s) e associada(s) no seu Dashboard." +
+                                        if (failedCount > 0) " $failedCount falharam — confira os dados e a conexão." else "",
                                     fontSize = 12.sp,
                                     color = ApitoTextSecondary
                                 )

@@ -7,6 +7,57 @@ import com.example.data.supabase.SupabaseMatchEvent
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
+/**
+ * Normaliza a modalidade para os valores que o banco aceita na coluna
+ * `matches.modality`.
+ *
+ * Causa raiz do erro 22P02 ao criar partida (preview AI Studio, 2026-12-09):
+ * o formulário enviava o rótulo de exibição ("Society 7") e o caminho de
+ * Ligas enviava minúsculas ("society"). O único valor comprovado no banco
+ * é "Futebol" (payload do teste sandbox de 2026-12-08, que passou); se a
+ * coluna for ENUM, os valores são os nomes de exibição com inicial
+ * maiúscula — "society" minúsculo também é rejeitado com 22P02. Por isso
+ * normalizamos para "Futebol" / "Futsal" / "Society", que valem tanto para
+ * coluna TEXT quanto para ENUM com esses valores.
+ */
+fun canonicalMatchModality(raw: String): String {
+    val v = raw.trim().lowercase()
+    return when {
+        v.contains("futsal") -> "Futsal"
+        v.contains("society") || v.contains("7") -> "Society"
+        else -> "Futebol"
+    }
+}
+
+/** Monta o payload remoto da partida. Ponto único de escrita em `matches`. */
+internal fun MatchEntity.toSupabaseMatch(): SupabaseMatch {
+    val dateParts = date.split("/")
+    val isoDate = if (dateParts.size == 3) "${dateParts[2]}-${dateParts[1]}-${dateParts[0]}" else date
+    val formattedTime = if (time.length == 5) "$time:00" else time
+    return SupabaseMatch(
+        id = id,
+        contractor_id = contractorId,
+        contractor_name = contractorName,
+        referee_id = null,
+        location = location,
+        address = address,
+        latitude = latitude,
+        longitude = longitude,
+        // Modalidade normalizada (ver canonicalMatchModality): "Society 7"
+        // cru quebrava o INSERT com 22P02.
+        modality = canonicalMatchModality(modality),
+        price = price,
+        status = "awaiting_payment",
+        // Duração como inteiro (MatchEntity.duration já é Int). Enviar 1.0
+        // (Double) quebra o INSERT com 22P02 se a coluna for INTEGER.
+        duration = duration,
+        date = "$isoDate $formattedTime",
+        level = "Amador",
+        contractor_checkin = null,
+        referee_checkin = null
+    )
+}
+
 class ApitoRepository(private val db: AppDatabase, private val supabaseClient: SupabaseClient) {
 
     fun hasSupabaseKey(): Boolean = supabaseClient.hasConfiguredKey()
@@ -75,27 +126,7 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
         if (!supabaseClient.hasActiveSession()) {
             return Result.failure(IllegalStateException("Entre na sua conta para publicar uma partida."))
         }
-        val dateParts = match.date.split("/")
-        val isoDate = if (dateParts.size == 3) "${dateParts[2]}-${dateParts[1]}-${dateParts[0]}" else match.date
-        val formattedTime = if (match.time.length == 5) "${match.time}:00" else match.time
-        val sm = SupabaseMatch(
-            id = match.id,
-            contractor_id = match.contractorId,
-            contractor_name = match.contractorName,
-            referee_id = null,
-            location = match.location,
-            address = match.address,
-            latitude = match.latitude,
-            longitude = match.longitude,
-            modality = match.modality,
-            price = match.price,
-            status = "awaiting_payment",
-            duration = match.duration.toDouble(),
-            date = "$isoDate $formattedTime",
-            level = "Amador",
-            contractor_checkin = null,
-            referee_checkin = null
-        )
+        val sm = match.toSupabaseMatch()
         val remote = supabaseClient.createMatch(sm)
         if (remote.isFailure) return Result.failure(remote.exceptionOrNull()!!)
         db.matchDao().insertMatch(match.copy(refereeId = "", status = "awaiting_payment"))
@@ -141,7 +172,12 @@ class ApitoRepository(private val db: AppDatabase, private val supabaseClient: S
                         avatarUrl = sp.avatar_url ?: "",
                         role = if (organizer) "contratante" else "arbitro",
                         city = sp.city ?: "",
-                        phone = db.profileDao().getProfileDirect(sp.id)?.phone ?: "",
+                        // O telefone vinha sempre vazio: a API não pedia a
+                        // coluna `phone` e o sync ignorava o valor remoto.
+                        // Prefere o telefone do backend; mantém o local só
+                        // como fallback.
+                        phone = sp.phone?.takeIf { it.isNotBlank() }
+                            ?: db.profileDao().getProfileDirect(sp.id)?.phone ?: "",
                         bio = sp.bio ?: "",
                         modalities = sp.modalities ?: "",
                         equipment = sp.equipment ?: "",

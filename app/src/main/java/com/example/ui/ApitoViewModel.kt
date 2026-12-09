@@ -736,7 +736,11 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
                     repository.updateMatchBilling(
                         matchId = matchId,
                         billingId = billing.id,
-                        billingUrl = billing.url,
+                        // PIX transparente não tem URL de checkout: o pagamento é
+                        // pelo QR code (brCode). AbacateBillingData nem possui
+                        // campo `url` — `billing.url` não compilava (erro latente
+                        // desde o commit inicial do projeto corrigido).
+                        billingUrl = null,
                         status = billing.status ?: "PENDING",
                         brCode = billing.brCode,
                         brCodeBase64 = billing.brCodeBase64,
@@ -766,8 +770,14 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Bulk League Matches Import
-    fun importLeagueMatches(csvText: String): Pair<Int, Int> {
+    // Bulk League Matches Import.
+    // Suspend: aguarda o INSERT de cada partida e conta somente o resultado
+    // real. Antes a função lançava uma coroutine e retornava (0, 0) na hora,
+    // e o `created++` era incondicional — a tela exibia "Escalação Concluída
+    // com Sucesso!" mesmo quando nenhum INSERT tinha acontecido (foi o que
+    // ocorreu no teste do preview em 2026-12-09: 4 jogos "criados", 0 no
+    // painel). Quem chama deve rodar num escopo de coroutine.
+    suspend fun importLeagueMatches(csvText: String): Pair<Int, Int> {
         val contractor = _currentProfile.value ?: return Pair(0, 0)
         val allRefs = referees.value
         if (allRefs.isEmpty()) return Pair(0, 0)
@@ -776,48 +786,48 @@ class ApitoViewModel(application: Application) : AndroidViewModel(application) {
         var failed = 0
 
         val lines = csvText.trim().split("\n")
-        viewModelScope.launch {
-            for (line in lines) {
-                if (line.isBlank() || line.startsWith("#") || line.startsWith("Data")) continue
-                val parts = line.split(",").map { it.trim() }
-                if (parts.size >= 4) {
-                    val date = parts[0]
-                    val time = parts[1]
-                    val location = parts[2]
-                    val modalityRaw = parts[3].lowercase()
+        for (line in lines) {
+            if (line.isBlank() || line.startsWith("#") || line.startsWith("Data")) continue
+            val parts = line.split(",").map { it.trim() }
+            if (parts.size >= 4) {
+                val date = parts[0]
+                val time = parts[1]
+                val location = parts[2]
+                val modalityRaw = parts[3].lowercase()
 
-                    val modality = when {
-                        modalityRaw.contains("futsal") -> "futsal"
-                        modalityRaw.contains("society") -> "society"
-                        modalityRaw.contains("7") -> "futebol_7"
-                        else -> "futebol"
-                    }
-
-                    // Smart auto-match referee by modality
-                    val matchedRef = allRefs.firstOrNull { ref ->
-                        ref.getModalitiesList().any { it.equals(modality, ignoreCase = true) }
-                    } ?: allRefs.first()
-
-                    val match = MatchEntity(
-                        contractorId = contractor.id,
-                        contractorName = contractor.fullName,
-                        refereeId = matchedRef.id,
-                        refereeName = matchedRef.fullName,
-                        date = date,
-                        time = time,
-                        location = location,
-                        modality = modality,
-                        price = matchedRef.hourlyRate,
-                        status = "pendente",
-                        paymentMethod = "saldo",
-                        duration = 1,
-                        platformFee = matchedRef.hourlyRate * 0.1
-                    )
-                    repository.createMatch(match)
-                    created++
-                } else {
-                    failed++
+                val modality = when {
+                    modalityRaw.contains("futsal") -> "futsal"
+                    modalityRaw.contains("society") -> "society"
+                    modalityRaw.contains("7") -> "futebol_7"
+                    else -> "futebol"
                 }
+
+                // Smart auto-match referee by modality
+                val matchedRef = allRefs.firstOrNull { ref ->
+                    ref.getModalitiesList().any { it.equals(modality, ignoreCase = true) }
+                } ?: allRefs.first()
+
+                val match = MatchEntity(
+                    contractorId = contractor.id,
+                    contractorName = contractor.fullName,
+                    refereeId = matchedRef.id,
+                    refereeName = matchedRef.fullName,
+                    date = date,
+                    time = time,
+                    location = location,
+                    modality = modality,
+                    price = matchedRef.hourlyRate,
+                    status = "pendente",
+                    paymentMethod = "saldo",
+                    duration = 1,
+                    platformFee = matchedRef.hourlyRate * 0.1
+                )
+                // A modalidade é normalizada em ApitoRepository.createMatch
+                // (canonicalMatchModality) e a duração vai como inteiro.
+                val result = repository.createMatch(match)
+                if (result.isSuccess) created++ else failed++
+            } else {
+                failed++
             }
         }
         return Pair(created, failed)

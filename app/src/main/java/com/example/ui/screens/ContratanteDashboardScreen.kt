@@ -81,6 +81,9 @@ fun ContratanteDashboardScreen(
     onNavigateToPayment: (String) -> Unit,
     onNavigateToLeague: () -> Unit,
     onNavigateToChat: (String) -> Unit = {},
+    // Histórico de partidas (tela "Minhas Partidas"). Antes o card
+    // "Histórico & NF" só exibia um Toast e não abria nada.
+    onNavigateToPartidas: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentProfile by viewModel.currentProfile.collectAsState()
@@ -530,7 +533,11 @@ fun ContratanteDashboardScreen(
                         }
                     }
 
-                    // Card 2 (Radar / Match Creation Dispatch)
+                    // Card 2 (criação de partida). Antes o título era
+                    // "Radar Automático", mas o toque só abria o formulário
+                    // de nova partida — não existe tela de radar para o
+                    // contratante neste app. Título ajustado ao que o card
+                    // realmente faz.
                     Card(
                         modifier = Modifier
                             .weight(1f)
@@ -553,18 +560,21 @@ fun ContratanteDashboardScreen(
                                 Icon(Icons.Filled.FlashOn, null, tint = ApitoGreen, modifier = Modifier.size(20.dp))
                             }
                             Spacer(modifier = Modifier.height(10.dp))
-                            Text(text = "Radar Automático", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ApitoTextPrimary)
+                            Text(text = "Nova Partida", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ApitoTextPrimary)
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text(text = "Matchmaking 30s", fontSize = 10.sp, color = ApitoTextMuted)
+                            Text(text = "Publicar em 30s", fontSize = 10.sp, color = ApitoTextMuted)
                         }
                     }
 
-                    // Card 3
+                    // Card 3 (histórico). Antes só exibia um Toast
+                    // ("Histórico e extratos PIX Abacate Pay") e não abria
+                    // nenhuma tela. Agora abre "Minhas Partidas" (histórico
+                    // de partidas). Nota fiscal (NF) ainda não tem tela.
                     Card(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { Toast.makeText(context, "Histórico e extratos PIX Abacate Pay", Toast.LENGTH_SHORT).show() }
+                            .clickable { onNavigateToPartidas() }
                             .border(1.dp, ApitoBorder, RoundedCornerShape(16.dp)),
                         colors = CardDefaults.cardColors(containerColor = ApitoSurface)
                     ) {

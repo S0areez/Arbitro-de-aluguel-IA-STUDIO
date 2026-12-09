@@ -189,7 +189,8 @@ fun ApitoApp(viewModel: ApitoViewModel = viewModel()) {
                         onNavigateToMatch = { matchId -> navigateTo(Screen.ModoPartida(matchId)) },
                         onNavigateToPayment = { matchId -> navigateTo(Screen.Payment(matchId)) },
                         onNavigateToLeague = { navigateTo(Screen.LeagueManagement) },
-                        onNavigateToChat = { matchId -> navigateTo(Screen.ChatTemporario(matchId)) }
+                        onNavigateToChat = { matchId -> navigateTo(Screen.ChatTemporario(matchId)) },
+                        onNavigateToPartidas = { navigateTo(Screen.Partidas) }
                     )
                 }
 

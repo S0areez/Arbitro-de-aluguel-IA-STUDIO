@@ -34,7 +34,9 @@ class SupabaseClient private constructor(context: Context) {
 
     private val sessionStore = SecureSessionStore(context)
     private val refreshMutex = Mutex()
-    private val moshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+    private val moshi: Moshi = Moshi.Builder()
+        .add(WholeNumberAdapterFactory())
+        .addLast(KotlinJsonAdapterFactory()).build()
 
     // Nunca registrar headers ou corpos: podem conter senha, CPF, JWT e dados de pagamento.
     private val httpClient: OkHttpClient = OkHttpClient.Builder()

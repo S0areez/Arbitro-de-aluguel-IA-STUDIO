@@ -1,5 +1,41 @@
 package com.example.data.supabase
 
+import com.squareup.moshi.JsonAdapter
+import com.squareup.moshi.JsonQualifier
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
+import com.squareup.moshi.Moshi
+import java.lang.reflect.Type
+
+/**
+ * Números inteiros que podem chegar do PostgREST como `1` (coluna INTEGER)
+ * ou `1.00` (coluna NUMERIC). Na escrita, sempre emite um inteiro sem
+ * casas decimais — `1.0` quebra o INSERT com 22P02 quando a coluna é
+ * INTEGER (preview AI Studio, 2026-12-09). O Moshi não tem @JsonAdapter
+ * de campo (isso é Gson); o caminho dele é @JsonQualifier + Factory,
+ * registrada no Moshi.Builder do SupabaseClient.
+ */
+@JsonQualifier
+@Retention(AnnotationRetention.RUNTIME)
+annotation class WholeNumber
+
+class WholeNumberAdapter : JsonAdapter<Int>() {
+    override fun fromJson(reader: JsonReader): Int {
+        return reader.nextDouble().toInt()
+    }
+
+    override fun toJson(writer: JsonWriter, value: Int?) {
+        if (value == null) writer.nullValue() else writer.value(value)
+    }
+}
+
+class WholeNumberAdapterFactory : JsonAdapter.Factory {
+    override fun create(type: Type, annotations: Set<Annotation>, moshi: Moshi): JsonAdapter<*>? {
+        if (annotations.any { it is WholeNumber }) return WholeNumberAdapter()
+        return null
+    }
+}
+
 data class SupabaseProfile(
     val id: String,
     val full_name: String? = null,
@@ -33,7 +69,15 @@ data class SupabaseMatch(
     val modality: String? = "",
     val price: Double? = 0.0,
     val status: String? = "unknown",
-    val duration: Double? = 0.0,
+    // Duração em horas inteiras. O Moshi serializa um Int como `1` e um
+    // Double como `1.0`; o banco rejeita `1.0` com 22P02
+    // (invalid_text_representation) quando a coluna duration é INTEGER — o
+    // payload que funcionou em 2026-12-08 enviava `"duration": 1`. Por isso
+    // o campo é Int? (nunca Double?/Number? — o Moshi nem aceita Number sem
+    // adapter explícito). O @WholeNumber aceita na leitura tanto `1`
+    // (coluna INTEGER) quanto `1.00` (coluna NUMERIC), e sempre escreve `1`.
+    @WholeNumber
+    val duration: Int? = 0,
     val date: String? = null,
     val level: String? = "Amador",
     val abacate_billing_id: String? = null,

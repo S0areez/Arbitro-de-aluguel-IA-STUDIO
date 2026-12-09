@@ -14,7 +14,7 @@ interface SupabaseApi {
     suspend fun getProfiles(
         @Header("apikey") apiKey: String,
         @Header("Authorization") auth: String,
-        @Query("select") select: String = "id,full_name,avatar_url,role,user_type,city,bio,rating,matches_completed,modalities,equipment,hourly_rate,level,availability,certifications,contractor_type,updated_at"
+        @Query("select") select: String = "id,full_name,avatar_url,role,user_type,city,phone,bio,rating,matches_completed,modalities,equipment,hourly_rate,level,availability,certifications,contractor_type,updated_at"
     ): Response<List<SupabaseProfile>>
 
     @GET("rest/v1/profiles")
@@ -22,7 +22,7 @@ interface SupabaseApi {
         @Header("apikey") apiKey: String,
         @Header("Authorization") auth: String,
         @Query("id") idFilter: String,
-        @Query("select") select: String = "id,full_name,avatar_url,role,user_type,city,bio,rating,matches_completed,modalities,equipment,hourly_rate,level,availability,certifications,contractor_type,updated_at"
+        @Query("select") select: String = "id,full_name,avatar_url,role,user_type,city,phone,bio,rating,matches_completed,modalities,equipment,hourly_rate,level,availability,certifications,contractor_type,updated_at"
     ): Response<List<SupabaseProfile>>
 
     @PATCH("rest/v1/profiles")
